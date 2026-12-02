@@ -307,11 +307,13 @@ $("#zzz").addEventListener("change", async e => {
 /* ── EXTRAS: precio de cada extra (se guarda en config.json → "extras") ──
    ⚠ Tienen que coincidir con EXTRAS_DEF del index.html (mismos id y precios de respaldo). */
 const EXTRAS_ADMIN = [
-  { id: "carne",   nombre: "Carne",   precio: 3000 },
-  { id: "bacon",   nombre: "Bacon",   precio: 1500 },
-  { id: "cheddar", nombre: "Cheddar", precio: 1000 }
+  { id: "carne",   nombre: "Carne",   emoji: "🥩", precio: 3000 },
+  { id: "bacon",   nombre: "Bacon",   emoji: "🥓", precio: 1500 },
+  { id: "cheddar", nombre: "Cheddar", emoji: "🧀", precio: 1000 },
+  { id: "pepinillos", nombre: "Pepinillos", emoji: "🥒", precio: 1000 },
+  { id: "cebolla", nombre: "Cebolla caramelizada", emoji: "🧅", precio: 1500 }
 ];
-$("#exInputs").innerHTML = EXTRAS_ADMIN.map(e => `<div class="exr" data-exrow="${e.id}"><label class="n">${e.nombre} ($)<input type="number" inputmode="numeric" min="0" data-ex="${e.id}" placeholder="ej. ${e.precio}"></label><label class="sl"><span class="sw"><input type="checkbox" data-exon="${e.id}" checked><span></span></span><span class="st"></span></label></div>`).join("");
+$("#exInputs").innerHTML = EXTRAS_ADMIN.map(e => `<div class="exr" data-exrow="${e.id}"><label class="n">${e.emoji} ${e.nombre} ($)<input type="number" inputmode="numeric" min="0" data-ex="${e.id}" placeholder="ej. ${e.precio}"></label><label class="sl"><span class="sw"><input type="checkbox" data-exon="${e.id}" checked><span></span></span><span class="st"></span></label></div>`).join("");
 const exOn = id => document.querySelector(`#exInputs [data-exon="${id}"]`);
 function paintExRow(id) { const on = exOn(id).checked, row = document.querySelector(`[data-exrow="${id}"]`); row.classList.toggle("off", !on); row.querySelector(".st").textContent = on ? "Se ofrece" : "NO se ofrece"; }
 function paintExtras() {
