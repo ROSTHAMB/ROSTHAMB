@@ -1,1 +1,1 @@
-{"cerrado":true,"envioMin":5000,"envioMax":10000,"extras":{"carne":3000,"bacon":1500,"cheddar":1000}}
+{"cerrado":true,"extras":{"carne":3000,"bacon":1500,"cheddar":1000,"pepinillos":1000,"cebolla":1500},"extrasOff":["carne","bacon","cheddar","pepinillos","cebolla"],"envioMin":5000,"envioMax":10000}
