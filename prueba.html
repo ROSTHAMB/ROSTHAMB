@@ -1129,6 +1129,9 @@ footer {
 .pin-ico svg { display: block; filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.6)); }
 .pin-msg { font-size: 12.5px; line-height: 1.4; color: var(--mut); margin: 7px 2px 0; }
 .pin-msg.ok { color: var(--gr); font-weight: 700; }
+.pin-msg.duda { color: #ffe2b0; font-weight: 700; }
+.pin-si { display: none; width: 100%; margin-top: 8px; padding: 12px; border: 0; border-radius: 12px; background: var(--or); color: #141414; font-weight: 800; font-size: 15px; }
+.pin-si.show { display: block; }
 @keyframes fadeSlideDown {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1732,7 +1735,8 @@ window.resolveRealPhoto = function(img) {
           <button type="button" class="pin-btn" id="pinGps">📍 Usar mi ubicación</button>
         </div>
         <div class="pin-map" id="pinMap" aria-label="Mapa para marcar tu casa"></div>
-        <div class="pin-msg" id="pinMsg" role="status">Tocá el mapa donde está tu casa.</div>
+        <div class="pin-msg" id="pinMsg" role="status">Escribí tu dirección y la marcamos acá, o tocá el mapa.</div>
+        <button type="button" class="pin-si" id="pinSi">✅ Sí, es acá</button>
       </div>
 
       <!-- Nombre OBLIGATORIO para identificar el pedido -->
@@ -2555,12 +2559,14 @@ document.addEventListener("click", e => {
    MAPA_CENTRO es lo que se ve antes de marcar el pin (General Roca). */
 const MAPA_CENTRO = [-39.03, -67.58];
 let pin = null;             // { lat, lng } → lo que viaja en el mensaje de WhatsApp
+let pinOk = false;          // false = lo puso la dirección escrita y falta que el cliente lo confirme
+let pinAuto = false;        // true = lo puso la dirección escrita (no el cliente ni el GPS)
 let mapa = null, pinMarca = null, cargaMapa = null;
 
-function pinMensaje(texto, ok) {
+function pinMensaje(texto, clase) {
   const e = $("#pinMsg");
   e.textContent = texto;
-  e.classList.toggle("ok", !!ok);
+  e.className = "pin-msg" + (clase ? " " + clase : "");
 }
 function traerLeaflet() {
   if (window.L) return Promise.resolve();
@@ -2582,15 +2588,34 @@ function abrirMapa() {
     mapa.attributionControl.setPrefix(false);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(mapa);
     mapa.on("click", e => marcarPin(e.latlng));
-    if (pin) marcarPin(pin);
+    if (pin) dibujarPin(true);
   }).catch(() => {
     cargaMapa = null;       // al volver a tocar "Envío" lo intenta otra vez
-    if (!pin) pinMensaje("No se pudo cargar el mapa. Tocá “Usar mi ubicación” o elegí Envío de nuevo.");
+    if (!pin) pinMensaje("No se pudo cargar el mapa. Escribí tu dirección, tocá “Usar mi ubicación” o elegí Envío de nuevo.");
   });
 }
+/* Lo marcó el cliente (tocando, arrastrando o con el GPS): ya queda confirmado */
 function marcarPin(p, acercar) {
+  busqueda++;               // si había una búsqueda en curso, ya no puede mover este pin
   pin = { lat: p.lat, lng: p.lng };
-  pinMensaje("✅ Ubicación marcada. Si no es exacta, mové el pin.", true);
+  pinAuto = false;
+  pinClave = claveDireccion($("#addressInput").value);
+  confirmarPin();
+  dibujarPin(acercar);
+}
+function confirmarPin() {
+  pinOk = true;
+  $("#pinSi").classList.remove("show");
+  $("#pinMap").classList.remove("error-shake");
+  pinMensaje("✅ Ubicación confirmada. Si no es exacta, mové el pin.", "ok");
+}
+function sacarPin() {
+  pin = null; pinOk = pinAuto = false;
+  $("#pinSi").classList.remove("show");
+  if (pinMarca) { pinMarca.remove(); pinMarca = null; }
+}
+$("#pinSi").onclick = () => { if (pin) { confirmarPin(); playSoftTick(390); } };
+function dibujarPin(acercar) {
   if (!mapa) return;
   if (pinMarca) pinMarca.setLatLng(pin);
   else {
@@ -2610,6 +2635,75 @@ $("#pinGps").onclick = () => {
     g => { b.disabled = false; marcarPin({ lat: g.coords.latitude, lng: g.coords.longitude }, true); },
     falla, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
 };
+
+/* ── DIRECCIÓN ESCRITA → PIN ──
+   Busca calle y altura (sin piso ni depto) en Georef (buscador oficial argentino) y, si hace falta, en OpenStreetMap.
+   Solo vale lo que cae en Roca y alrededores. Al pin encontrado así el cliente lo tiene que confirmar. */
+const ZONA = { lat: 0.1, lng: 0.13 };     // cuánto se aleja como máximo de MAPA_CENTRO (unos 11 km para cada lado)
+let busqueda = 0, pinClave = "", ultimaBuscada = "", esperaDir = 0;
+
+function claveDireccion(texto) {
+  const s = texto.replace(/\b(n[°ºo]\.?|nro\.?|n[uú]mero|al)\s*(?=\d)/gi, "").replace(/\s+/g, " ").trim();
+  const altura = s.match(/^.*?[^\d\s,]\s*,?\s\d{1,5}(?!\d|\s+de\s)/);           // "25 de Mayo 640, depto 2" → "25 de Mayo 640"
+  if (altura) return altura[0].replace(/,/g, "").toLowerCase();
+  const esquina = s.split(",")[0].match(/^(.{3,}?)\s+(?:y|esq\.?|esquina)\s+(.{3,})$/i);
+  return esquina ? `${esquina[1]} y ${esquina[2]}`.toLowerCase() : "";
+}
+async function pedirJson(url) {
+  const corta = new AbortController(), t = setTimeout(() => corta.abort(), 7000);
+  try { const r = await fetch(url, { signal: corta.signal, referrerPolicy: "origin" }); return r.ok ? await r.json() : null; }
+  catch (e) { return null; }
+  finally { clearTimeout(t); }
+}
+const enZona = p => Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat - MAPA_CENTRO[0]) < ZONA.lat && Math.abs(p.lng - MAPA_CENTRO[1]) < ZONA.lng;
+
+/* completa=false: mientras escribe, solo Georef y solo si hay un único resultado. completa=true: terminó de escribir */
+async function buscarDireccion(completa) {
+  const clave = claveDireccion($("#addressInput").value);
+  if (deliveryMode !== "envio") return;
+  if (pin && !pinAuto && (!pinClave || pinClave === clave)) return;       // el cliente ya lo marcó a mano
+  if (!clave) { if (pinAuto) { busqueda++; sacarPin(); pinMensaje("Escribí calle y altura, o tocá el mapa donde está tu casa."); } ultimaBuscada = ""; return; }
+  const marca = clave + (completa ? "|fin" : "");
+  if (marca === ultimaBuscada || ultimaBuscada === clave + "|fin" || (pinAuto && pinClave === clave)) return;
+  ultimaBuscada = marca;
+  const yo = ++busqueda;
+  if (pinAuto) sacarPin();                                               // era el de la dirección anterior
+  if (!pin) pinMensaje("Buscando tu dirección en el mapa…");
+  const geo = await pedirJson("https://apis.datos.gob.ar/georef/api/direcciones?provincia=62&departamento=General%20Roca&max=10&direccion=" + encodeURIComponent(clave));
+  if (yo !== busqueda) return;
+  const deGeoref = ((geo && geo.direcciones) || []).map(d => ({ lat: d.ubicacion && d.ubicacion.lat, lng: d.ubicacion && d.ubicacion.lon })).filter(enZona);
+  if (deGeoref.length === 1) return proponerPin(deGeoref[0], clave);
+  if (!completa) { if (!pin) pinMensaje("Escribí tu dirección y la marcamos acá, o tocá el mapa."); return; }
+  const [la, lo] = MAPA_CENTRO;
+  const osm = await pedirJson(`https://nominatim.openstreetmap.org/search?format=json&limit=3&addressdetails=1&countrycodes=ar&bounded=1&viewbox=${lo - ZONA.lng},${la + ZONA.lat},${lo + ZONA.lng},${la - ZONA.lat}&q=${encodeURIComponent(clave + ", General Roca, Río Negro")}`);
+  if (yo !== busqueda) return;
+  const deOsm = (osm || []).map(d => ({ lat: +d.lat, lng: +d.lon, exacta: !!(d.address && d.address.house_number) })).filter(enZona);
+  const mejor = deOsm.find(d => d.exacta) || deGeoref[0];
+  if (mejor) return proponerPin(mejor, clave);
+  const sinRed = !geo && !osm;
+  if (sinRed) ultimaBuscada = "";                                        // falló internet: con la misma dirección puede probar de nuevo
+  if (pin) {                                                             // el pin lo puso el cliente para otra dirección: que lo confirme otra vez
+    pinOk = false; pinClave = clave;
+    pinMensaje("Cambiaste la dirección. ¿El pin sigue bien? Confirmá, o movelo hasta tu casa.", "duda");
+    $("#pinSi").classList.add("show");
+    return;
+  }
+  if (deOsm[0] && mapa) mapa.setView(deOsm[0], 16);                      // encontró la calle pero no la altura
+  pinMensaje(sinRed ? "No pudimos buscar la dirección ahora. Tocá el mapa donde está tu casa." : deOsm[0] ? "Encontramos la calle pero no la altura. Tocá el mapa donde está tu casa." : "No encontramos esa dirección. Tocá el mapa donde está tu casa.", "duda");
+}
+function proponerPin(p, clave) {
+  pin = { lat: p.lat, lng: p.lng };
+  pinAuto = true; pinOk = false; pinClave = clave;
+  $("#pinMap").classList.remove("error-shake");
+  pinMensaje("¿Es acá? Confirmá, o mové el pin hasta tu casa.", "duda");
+  $("#pinSi").classList.add("show");
+  dibujarPin(true);
+}
+$("#addressInput").addEventListener("input", () => { clearTimeout(esperaDir); esperaDir = setTimeout(() => buscarDireccion(false), 1000); });
+$("#addressInput").addEventListener("change", () => { clearTimeout(esperaDir); buscarDireccion(true); });
+
+/* El borde rojo de "falta este dato" se va apenas empiezan a escribir */
+["#addressInput", "#clientNameInput"].forEach(id => $(id).addEventListener("input", () => $(id).classList.remove("error-shake")));
 
 /* ── RETIRO / ENVÍO: muestra u oculta el campo de dirección del pedido ── */
 function setDeliveryMode(mode) {
@@ -2697,13 +2791,13 @@ $("#send").onclick = () => {
 
   // Envío: el pin en el mapa también es obligatorio
   $("#pinMap").classList.remove("error-shake");
-  if (deliveryMode === "envio" && !pin) {
+  if (deliveryMode === "envio" && (!pin || !pinOk)) {
     const campo = $("#pinMap");
     void campo.offsetWidth;
     campo.classList.add("error-shake");
     campo.scrollIntoView({ block: "center", behavior: "smooth" });
     playSoftTick(160);
-    showToast("📍 ¡Falta marcar tu casa en el mapa!");
+    showToast(pin ? "📍 Confirmá en el mapa que el pin esté en tu casa" : "📍 ¡Falta marcar tu casa en el mapa!");
     if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
     return;
   }
@@ -2737,7 +2831,7 @@ $("#send").onclick = () => {
   if (noteVal) m += `\n📝 *Aclaraciones:* ${noteVal}`;
 
   // Link que abre WhatsApp con el pedido ya escrito (usa el número WA_NUMBER de arriba)
-  // api.whatsapp.com/send en vez de wa.me: la redirección de wa.me rompe los emojis (se ven como �)
+  // api.whatsapp.com/send en vez de wa.me: la redirección de wa.me rompe los emojis (se ven como  )
   // Además se limpian surrogates sueltos (emoji cortado) para que encodeURIComponent no falle.
   const mLimpio = m.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
   const waUrl = `https://api.whatsapp.com/send?phone=${WA_NUMBER}&text=${encodeURIComponent(mLimpio)}`;
